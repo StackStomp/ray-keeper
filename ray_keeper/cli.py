@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .errors import SubscriptionError
+from .subscription.fetcher import DEFAULT_TIMEOUT, fetch_subscription
+from .subscription.parser import parse_subscription
+
+
+class CLIError(RuntimeError):
+    """命令行异常。"""
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ray_keeper",
+        description="从机场订阅链接读取节点信息，后续将输出 V2Ray 配置。",
+    )
+    parser.add_argument(
+        "--config",
+        required=True,
+        help="JSON 配置文件路径",
+    )
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="打印解析后的完整节点信息，便于调试与规则配置。",
+    )
+    return parser
+
+
+def _load_config(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise CLIError(f"配置文件不存在: {path}")
+    if not path.is_file():
+        raise CLIError(f"配置路径不是文件: {path}")
+
+    try:
+        raw_text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CLIError(f"读取配置文件失败: {path}") from exc
+
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise CLIError(f"配置文件不是合法的 JSON: {path}") from exc
+
+    if not isinstance(data, dict):
+        raise CLIError("配置文件的顶层结构必须是对象 (JSON object)。")
+
+    return data
+
+
+def _validate_headers(headers: Any) -> Mapping[str, str] | None:
+    if headers is None:
+        return None
+    if not isinstance(headers, Mapping):
+        raise CLIError("subscription.headers 必须是对象，键值均为字符串。")
+
+    validated: dict[str, str] = {}
+    for key, value in headers.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise CLIError("subscription.headers 的键和值都必须是字符串。")
+        validated[key] = value
+    return validated
+
+
+def _extract_subscription_settings(config: dict[str, Any]) -> tuple[str, Mapping[str, str] | None, float]:
+    try:
+        subscription = config["subscription"]
+    except KeyError as exc:
+        raise CLIError("配置文件缺少 subscription 字段。") from exc
+
+    if not isinstance(subscription, dict):
+        raise CLIError("subscription 字段必须是对象。")
+
+    url = subscription.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise CLIError("subscription.url 必须是非空字符串。")
+
+    headers = _validate_headers(subscription.get("headers"))
+
+    timeout_value = subscription.get("timeout", DEFAULT_TIMEOUT)
+    try:
+        timeout = float(timeout_value)
+    except (TypeError, ValueError) as exc:
+        raise CLIError("subscription.timeout 必须是数字。") from exc
+    if timeout <= 0:
+        raise CLIError("subscription.timeout 必须大于 0。")
+
+    return url.strip(), headers, timeout
+
+
+def _format_nodes(nodes: Sequence) -> str:
+    payload = [asdict(node) for node in nodes]
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    config_path = Path(args.config)
+
+    try:
+        config = _load_config(config_path)
+        url, headers, timeout = _extract_subscription_settings(config)
+        raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
+        nodes = parse_subscription(raw_payload)
+    except CLIError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 1
+    except SubscriptionError as exc:
+        print(f"订阅处理失败: {exc}", file=sys.stderr)
+        return 1
+
+    if args.inspect:
+        print(_format_nodes(nodes))
+    else:
+        print(
+            "订阅已成功解析，共获取 {count} 个节点。".format(count=len(nodes))
+        )
+        print("后续版本会根据配置写出 V2Ray 文件，当前可使用 --inspect 查看节点详情。")
+
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

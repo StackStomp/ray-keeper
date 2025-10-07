@@ -125,8 +125,10 @@ def test_parse_subscription_base64_vmess():
 
     nodes = parse_subscription(encoded_subscription)
 
-    assert [node.name for node in nodes] == ["美国01", "日本02"]
+    assert [node.remark for node in nodes] == ["美国01", "日本02"]
+    assert nodes[0].protocol == "vmess"
     assert nodes[0].uri.startswith("vmess://")
+    assert nodes[0].host == "美国01.example.com"
 
 
 def test_parse_subscription_plain_text():
@@ -136,8 +138,14 @@ def test_parse_subscription_plain_text():
     payload = f"{vmess_line}\n{trojan_line}\n"
     nodes = parse_subscription(payload)
 
-    assert nodes[0].name == "香港VIP"
-    assert nodes[1].name == trojan_line
+    assert nodes[0].protocol == "vmess"
+    assert nodes[0].remark == "香港VIP"
+
+    assert nodes[1].protocol == "trojan"
+    assert nodes[1].password == "password"
+    assert nodes[1].host == "trojan.example.com"
+    assert nodes[1].port == 443
+    assert nodes[1].remark == "Trojan节点"
 
 
 def test_parse_subscription_invalid() -> None:
@@ -156,4 +164,22 @@ def test_parse_subscription_missing_name_fallback():
 
     nodes = parse_subscription(vmess_line)
 
-    assert nodes[0].name == "fallback.example.com:8443"
+    assert nodes[0].remark == "fallback.example.com:8443"
+    assert nodes[0].host == "fallback.example.com"
+    assert nodes[0].port == 8443
+
+
+def test_parse_subscription_bytes_literal_line():
+    payload = "\n".join([
+        "b'trojan://secret@example.com:443?allowInsecure=true#%F0%9F%87%AE%F0%9F%87%B3%20%E5%8D%B0%E5%BA%A6%2001'",
+    ])
+
+    nodes = parse_subscription(payload)
+
+    assert len(nodes) == 1
+    node = nodes[0]
+    assert node.protocol == "trojan"
+    assert node.uri.startswith("trojan://")
+    assert not node.uri.startswith("b'")
+    assert node.password == "secret"
+    assert node.host == "example.com"

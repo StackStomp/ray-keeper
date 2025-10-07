@@ -1,0 +1,12 @@
+{
+  "subscription": {
+    "url": "https://请填写订阅链接",
+    "timeout": 15.0
+  },
+  "selection": {
+    "name": "示例节点名称"
+  },
+  "output": {
+    "path": "./output/config.json"
+  }
+}

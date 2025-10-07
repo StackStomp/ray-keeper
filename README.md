@@ -10,13 +10,24 @@
 
 1. 克隆或下载本仓库，并在根目录放置配置文件（示例见下）。
 2. 确保运行环境能够访问机场订阅链接。
-3. 运行 CLI（实现中，将随功能上线）：
+3. 运行 CLI，并先使用 `--inspect` 选项查看解析效果：
 
-   ```powershell
-   python -m ray_keeper --config config.json
-   ```
+  ```powershell
+  python -m ray_keeper --config sample/config.example.json --inspect
+  ```
 
-4. 在 `output/path` 对应位置获取生成的 V2Ray 配置文件。
+  > 请先在 `sample/config.example.json` 中填写实际订阅链接。
+
+  输出的 JSON 中每个节点会包含以下字段：
+
+  - `protocol`：协议名，例如 `vmess`、`trojan`。
+  - `uri`：原始订阅行。
+  - `password`：认证字符串（若协议含有，如 trojan 的密码或 vmess 的 id）。
+  - `host` / `port`：目标服务器地址与端口。
+  - `sni`：SNI/Peer 等域名信息（若存在）。
+  - `remark`：节点备注，来源于 vmess 的 `ps` 字段或 URI `#` 片段。
+
+4. （规划中）在 `output.path` 对应位置生成 V2Ray 配置文件，当前版本仅完成订阅抓取与解析流程。
 
 ## 配置字段
 
@@ -47,10 +58,16 @@
 }
 ```
 
+## 命令行选项
+
+- `--config` *(必填)*：指向 JSON 配置文件的路径。
+- `--inspect` *(可选)*：打印解析出的完整节点信息，帮助核对名称、URI 等字段。默认模式仅执行抓取与解析流程，并提示后续步骤。
+
 ## 常见问题
 
 - **为什么命令无法执行？** 当前仓库仍在迭代 CLI 入口，示例命令供未来版本参考。
 - **可以选择多个节点吗？** 暂不支持，后续版本会新增多节点和模糊匹配能力。
+- **如何查看解析后的节点细节？** 使用 `--inspect` 选项即可输出所有节点的 JSON 信息。
 - **支持其他客户端吗？** 当前仅输出 V2Ray 配置，计划支持 Sing-box、Clash 等格式。
 
 ## 进一步阅读

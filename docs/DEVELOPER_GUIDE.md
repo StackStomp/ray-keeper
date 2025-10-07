@@ -1,0 +1,67 @@
+# 开发者指南
+
+本指南面向参与 `ray_keeper` 项目的开发者，帮助你快速了解代码结构、协作规范以及本地验证流程。
+
+## 环境准备
+
+- **Python 版本**：建议使用 Python 3.12（仓库默认虚拟环境位于 `venv/`）。
+- **依赖安装**：首次拉取代码后执行：
+
+  ```powershell
+  ./venv/Scripts/python.exe -m pip install -r requirements.txt
+  ```
+
+  如果尚未创建虚拟环境，可先运行：
+
+  ```powershell
+  python -m venv venv
+  venv\Scripts\activate
+  ```
+
+## 目录与模块说明
+
+| 路径 | 说明 |
+| --- | --- |
+| `ray_keeper/__init__.py` | 暴露包级公共 API，便于将包作为库导入使用。
+| `ray_keeper/models.py` | 定义核心数据模型，目前包含订阅节点 `SubscriptionNode`。
+| `ray_keeper/errors.py` | 统一订阅相关异常类型（抓取失败、解析失败等）。
+| `ray_keeper/subscription/fetcher.py` | 实现对机场订阅链接的 HTTP 拉取与错误处理。
+| `ray_keeper/subscription/parser.py` | 解析订阅内容，提取 vmess 及其他协议的节点信息。
+| `tests/` | Pytest 用例目录，覆盖订阅抓取与解析的主流程与异常场景。
+| `README.md` | 面向终端用户的说明文档。
+| `docs/DEVELOPER_GUIDE.md` | 即本文档，提供开发侧的补充信息。
+
+> 未来会逐步新增选择策略（`selection/`）、配置渲染（`renderer/`）以及输出模块（`output/`）。在创建新模块时请同步更新本指南。
+
+## 代码规范
+
+- 遵循 **PEP 8** 以及常见 Python 社区约定，保持命名清晰。
+- 新增模块、函数需配备简要文档字符串，必要时添加类型注解。
+- **保持测试通过**：提交前必须保证 `pytest` 全绿，并避免引入无覆盖的核心逻辑。
+- 对外部依赖需在 `requirements.txt` 中显式声明，版本固定以便可复现。
+- 避免直接在业务代码中执行网络请求或磁盘操作的副作用测试，推荐使用 monkeypatch/fixture 打桩。
+
+## 运行测试
+
+1. 确保已按“环境准备”步骤安装依赖。
+2. 在项目根目录执行：
+
+   ```powershell
+   ./venv/Scripts/python.exe -m pytest
+   ```
+
+3. 如需聚焦某个文件或用例，可使用：
+
+   ```powershell
+   ./venv/Scripts/python.exe -m pytest tests/test_subscription.py -k "vmess"
+   ```
+
+所有用例应当保持通过状态后再提交合并请求。
+
+## 开发流程建议
+
+1. 新增功能前阅读 `README.md` 了解当前用户需求，再查阅此文档掌握模块职责。
+2. 先编写或补充测试用例，再实现功能（测试驱动开发优先）。
+3. 变更完成后运行 `pytest`，必要时补充手动验证步骤。
+4. 更新相关文档（`README.md`、本指南、示例配置等），确保用户与开发者都能同步信息。
+5. 提交前自检：依赖声明、代码格式、注释与命名是否符合约定。

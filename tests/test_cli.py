@@ -83,10 +83,8 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     assert captured["parse_payload"] == "raw-payload"
 
     messages = _get_cli_messages(caplog)
-    assert any("Subscription parsed successfully" in msg for msg in messages)
-    assert any("Matched node: 节点1" in msg for msg in messages)
-    assert any("Protocol: trojan" in msg for msg in messages)
-    assert any("Address: mock.example.com:443" in msg for msg in messages)
+    assert any("Subscription parsed successfully with 1 nodes." in msg for msg in messages)
+    assert any("Matched node: 节点1, protocol: trojan, address: mock.example.com:443" in msg for msg in messages)
     assert any(
         f"Configuration written to: {output_path.resolve()}" in msg for msg in messages
     )

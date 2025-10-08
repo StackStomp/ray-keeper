@@ -92,6 +92,64 @@ def _write_text(path: Path, content: str) -> None:
         raise CLIError(f"Failed to write configuration file: {path}") from exc
 
 
+def _run_once(
+    *,
+    app_config: AppConfig | None = None,
+    last_rendered_text: str | None = None,
+    inspect: bool = False,
+) -> str | None:
+    """Run a single iteration of the configuration update process."""
+    if app_config is None:
+        raise CLIError("Application config is required.")
+
+    raw_payload = fetch_subscription(
+        url=app_config.subscription.url,
+        headers=app_config.subscription.headers,
+        timeout=app_config.subscription.timeout,
+    )
+    nodes = parse_subscription(raw_payload)
+
+    if inspect:
+        logger.info(_format_nodes(nodes))
+        return None
+
+    logger.info(
+        "Subscription parsed successfully with %d nodes.",
+        len(nodes),
+    )
+
+    selected_node = select_node_by_name(nodes, app_config.selection.name)
+    logger.info(
+        "Matched node: %s, protocol: %s, address: %s:%s",
+        app_config.selection.name,
+        selected_node.protocol,
+        selected_node.host,
+        selected_node.port,
+    )
+    rendered_text = _render_config_text(selected_node)
+
+    existing_text = last_rendered_text
+    if existing_text is None and app_config.output.path.exists():
+        try:
+            existing_text = app_config.output.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Unable to read existing config: %s", exc)
+
+    if rendered_text != existing_text:
+        _write_text(app_config.output.path, rendered_text)
+        logger.info("Configuration written to: %s", app_config.output.path)
+        logger.info("Use --inspect to view the full node list.")
+
+        if app_config.post_command:
+            try:
+                _run_post_command(app_config.post_command)
+            except CLIError as exc:
+                logger.warning("Post command failed: %s", exc)
+        return rendered_text
+
+    logger.info("Configuration unchanged, skipping write.")
+    return None
+
 def _run_loop(
     *,
     app_config: AppConfig | None = None,
@@ -103,17 +161,6 @@ def _run_loop(
     if loop_settings is None:
         raise CLIError("Loop settings are missing; cannot enter loop mode.")
 
-    subscription_cfg = app_config.subscription
-    selection_cfg = app_config.selection
-    output_cfg = app_config.output
-    post_command = app_config.post_command
-
-    url = subscription_cfg.url
-    headers = subscription_cfg.headers
-    timeout = subscription_cfg.timeout
-    selection_name = selection_cfg.name
-    output_path = output_cfg.path
-
     logger.info(
         "Loop started with %.2f minute interval. Press Ctrl+C to exit.",
         loop_settings.interval_minutes,
@@ -121,42 +168,23 @@ def _run_loop(
 
     interval_seconds = loop_settings.interval_minutes * 60
     iteration = 0
+    last_rendered_text: str | None = None
+    if app_config.output.path.exists():
+        try:
+            last_rendered_text = app_config.output.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Unable to read existing config: %s", exc)
 
     while True:
         iteration += 1
         try:
-            raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
-            nodes = parse_subscription(raw_payload)
-            selected_node = select_node_by_name(nodes, selection_name)
-            rendered_text = _render_config_text(selected_node)
-
-            existing_text = None
-            if output_path.exists():
-                try:
-                    existing_text = output_path.read_text(encoding="utf-8")
-                except OSError as exc:
-                    logger.warning("Unable to read existing config: %s", exc)
-
-            changed = rendered_text != existing_text
-
-            logger.debug(
-                "Iteration %d fetched %d nodes.", iteration, len(nodes)
+            result = _run_once(
+                app_config=app_config,
+                last_rendered_text=last_rendered_text,
+                inspect=False,
             )
-
-            if changed:
-                _write_text(output_path, rendered_text)
-                for line in _summarize_selection(selected_node, output_path):
-                    logger.info(line)
-                logger.info("Use --inspect to view the full node list.")
-
-                if post_command:
-                    try:
-                        _run_post_command(post_command)
-                    except CLIError as exc:
-                        logger.warning("Post command failed in loop: %s", exc)
-            else:
-                logger.info("Configuration unchanged, skipping write.")
-
+            if result is not None:
+                last_rendered_text = result
         except KeyboardInterrupt:
             logger.info("Termination signal received, exiting loop.")
             return
@@ -182,74 +210,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     config_path = Path(args.config)
-    nodes: Sequence[SubscriptionNode] = []
-    selected_node: SubscriptionNode | None = None
-    app_config: AppConfig | None = None
+    try:
+        app_config = load_config(config_path)
+    except ConfigurationError as exc:
+        logger.error("Load config failed: %s", exc)
+        return 1
+
+    if args.inspect and app_config.loop is not None:
+        logger.error("--inspect cannot be used with loop mode.")
+        return 1
 
     try:
-        try:
-            app_config = load_config(config_path)
-        except ConfigurationError as exc:
-            raise CLIError(str(exc)) from exc
-
-        loop_settings = app_config.loop
-
-        if args.inspect and loop_settings is not None:
-            raise CLIError("--inspect 与 loop 不能同时使用。")
-
-        subscription_cfg = app_config.subscription
-        selection_cfg = app_config.selection
-        output_cfg = app_config.output
-        post_command = app_config.post_command
-
         if args.inspect:
-            raw_payload = fetch_subscription(
-                url=subscription_cfg.url,
-                headers=subscription_cfg.headers,
-                timeout=subscription_cfg.timeout,
-            )
-            nodes = parse_subscription(raw_payload)
-            logger.info(_format_nodes(nodes))
-            return 0
-
-        if loop_settings is not None:
+            _run_once(app_config=app_config, inspect=True)
+        elif app_config.loop is not None:
             _run_loop(app_config=app_config)
-            return 0
-
-        raw_payload = fetch_subscription(
-            url=subscription_cfg.url,
-            headers=subscription_cfg.headers,
-            timeout=subscription_cfg.timeout,
-        )
-        nodes = parse_subscription(raw_payload)
-
-        selected_node = select_node_by_name(nodes, selection_cfg.name)
-        render_v2ray_config(selected_node, output_cfg.path)
-
-        if post_command:
-            _run_post_command(post_command)
-
-        logger.info(
-            "Subscription parsed successfully with %d nodes.", len(nodes)
-        )
-        for line in _summarize_selection(selected_node, output_cfg.path):
-            logger.info(line)
-        logger.info("Use --inspect to view the full node list.")
+        else:
+            _run_once(app_config=app_config, inspect=False)
+        return 0
+    except KeyboardInterrupt:
+        logger.info("Termination signal received, exiting loop.")
         return 0
     except CLIError as exc:
         logger.error("Error: %s", exc)
-        return 1
     except SubscriptionError as exc:
         logger.error("Subscription failed: %s", exc)
-        return 1
     except SelectionError as exc:
         logger.error("Selection failed: %s", exc)
-        return 1
     except RenderError as exc:
         logger.error("Rendering failed: %s", exc)
-        return 1
+    except Exception as exc:
+        logger.error("Unexpected error: %s", exc)
 
-    return 0
+    return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

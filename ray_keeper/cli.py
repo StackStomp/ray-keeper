@@ -162,16 +162,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     config_path = Path(args.config)
+    nodes: Sequence[SubscriptionNode] = []
+    selected_node: SubscriptionNode | None = None
+    output_path: Path | None = None
 
     try:
         config = _load_config(config_path)
         url, headers, timeout = _extract_subscription_settings(config)
-        selection_name = _extract_selection_name(config)
-        output_path = _extract_output_path(config, config_path)
         raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
         nodes = parse_subscription(raw_payload)
+
+        if args.inspect:
+            print(_format_nodes(nodes))
+            return 0
+
+        selection_name = _extract_selection_name(config)
+        output_path = _extract_output_path(config, config_path)
         selected_node = select_node_by_name(nodes, selection_name)
         render_v2ray_config(selected_node, output_path)
+
+        print(
+            "订阅已成功解析，共获取 {count} 个节点。".format(count=len(nodes))
+        )
+        for line in _summarize_selection(selected_node, output_path):
+            print(line)
+        print("如需查看完整节点列表，可使用 --inspect。")
+        return 0
     except CLIError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 1
@@ -184,16 +200,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except RenderError as exc:
         print(f"配置渲染失败: {exc}", file=sys.stderr)
         return 1
-
-    if args.inspect:
-        print(_format_nodes(nodes))
-    else:
-        print(
-            "订阅已成功解析，共获取 {count} 个节点。".format(count=len(nodes))
-        )
-        for line in _summarize_selection(selected_node, output_path):
-            print(line)
-        print("如需查看完整节点列表，可使用 --inspect。")
 
     return 0
 

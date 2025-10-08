@@ -127,10 +127,7 @@ def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
         }
     ]
     assert out.err == ""
-    assert output_path.exists()
-    rendered = json.loads(output_path.read_text(encoding="utf-8"))
-    assert rendered["outbounds"][0]["protocol"] == "trojan"
-    assert any(ob.get("protocol") == "freedom" for ob in rendered["outbounds"][1:])
+    assert not output_path.exists()
 
 
 def test_cli_missing_config(tmp_path, capsys):

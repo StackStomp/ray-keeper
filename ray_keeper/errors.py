@@ -8,3 +8,7 @@ class SubscriptionFetchError(SubscriptionError):
 
 class SubscriptionParseError(SubscriptionError):
     """Raised when parsing subscription payload fails."""
+
+
+class SelectionError(RuntimeError):
+    """Raised when selecting desired nodes fails."""

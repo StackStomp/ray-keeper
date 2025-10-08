@@ -24,17 +24,18 @@
 | --- | --- |
 | `ray_keeper/__init__.py` | 暴露包级公共 API，便于将包作为库导入使用。
 | `ray_keeper/models.py` | 定义核心数据模型；`SubscriptionNode` 提供 `protocol/uri/password/host/port/sni/remark` 等字段。
-| `ray_keeper/errors.py` | 统一订阅相关异常类型（抓取失败、解析失败等）。
+| `ray_keeper/errors.py` | 定义订阅与选择相关异常类型（`Subscription*`、`SelectionError` 等）。
 | `ray_keeper/cli.py` | 命令行入口，实现配置加载、订阅抓取、解析节点以及调试选项。
 | `ray_keeper/__main__.py` | 支持 `python -m ray_keeper` 入口，委托给 CLI。 |
 | `ray_keeper/subscription/fetcher.py` | 实现对机场订阅链接的 HTTP 拉取与错误处理。
 | `ray_keeper/subscription/parser.py` | 解析订阅内容，提取 vmess 及其他协议的节点信息。
+| `ray_keeper/selection/selector.py` | Selection 策略：按 `selection.name` 精确匹配节点备注并返回结果。 |
 | `sample/config.example.json` | 示例配置，预留订阅链接位置，便于本地调试与演示。 |
-| `tests/` | Pytest 用例目录，覆盖订阅抓取与解析的主流程与异常场景。
+| `tests/` | Pytest 用例目录，覆盖订阅抓取、解析、选择与 CLI 主流程。
 | `README.md` | 面向终端用户的说明文档。
 | `docs/DEVELOPER_GUIDE.md` | 即本文档，提供开发侧的补充信息。
 
-> 未来会逐步新增选择策略（`selection/`）、配置渲染（`renderer/`）以及输出模块（`output/`）。在创建新模块时请同步更新本指南。
+> 未来会逐步新增配置渲染（`renderer/`）以及输出模块（`output/`）。在创建新模块时请同步更新本指南。
 
 ## 代码规范
 

@@ -7,7 +7,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .errors import SubscriptionError
+from .errors import SelectionError, SubscriptionError
+from .models import SubscriptionNode
+from .selection import select_node_by_name
 from .subscription.fetcher import DEFAULT_TIMEOUT, fetch_subscription
 from .subscription.parser import parse_subscription
 
@@ -96,9 +98,42 @@ def _extract_subscription_settings(config: dict[str, Any]) -> tuple[str, Mapping
     return url.strip(), headers, timeout
 
 
+def _extract_selection_name(config: dict[str, Any]) -> str:
+    try:
+        selection = config["selection"]
+    except KeyError as exc:
+        raise CLIError("配置文件缺少 selection 字段。") from exc
+
+    if not isinstance(selection, dict):
+        raise CLIError("selection 字段必须是对象。")
+
+    name = selection.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise CLIError("selection.name 必须是非空字符串。")
+
+    return name.strip()
+
+
 def _format_nodes(nodes: Sequence) -> str:
     payload = [asdict(node) for node in nodes]
     return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _summarize_selection(node: SubscriptionNode) -> Sequence[str]:
+    display_name = node.remark or node.uri
+    lines = [f"已匹配到目标节点: {display_name}"]
+
+    lines.append(f"协议: {node.protocol}")
+
+    if node.host or node.port is not None:
+        host = node.host or "-"
+        port = node.port if node.port is not None else "-"
+        lines.append(f"地址: {host}:{port}")
+
+    if node.sni:
+        lines.append(f"SNI: {node.sni}")
+
+    return lines
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -109,13 +144,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = _load_config(config_path)
         url, headers, timeout = _extract_subscription_settings(config)
+        selection_name = _extract_selection_name(config)
         raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
         nodes = parse_subscription(raw_payload)
+        selected_node = select_node_by_name(nodes, selection_name)
     except CLIError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 1
     except SubscriptionError as exc:
         print(f"订阅处理失败: {exc}", file=sys.stderr)
+        return 1
+    except SelectionError as exc:
+        print(f"节点选择失败: {exc}", file=sys.stderr)
         return 1
 
     if args.inspect:
@@ -124,6 +164,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             "订阅已成功解析，共获取 {count} 个节点。".format(count=len(nodes))
         )
+        for line in _summarize_selection(selected_node):
+            print(line)
         print("后续版本会根据配置写出 V2Ray 文件，当前可使用 --inspect 查看节点详情。")
 
     return 0

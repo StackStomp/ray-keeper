@@ -9,14 +9,14 @@ from ray_keeper import SubscriptionNode
 from ray_keeper import cli
 
 
-def _write_config(path: Path) -> None:
+def _write_config(path: Path, *, selection_name: str = "示例节点名称") -> None:
     payload = {
         "subscription": {
             "url": "https://example.com/sub",
             "timeout": 8,
             "headers": {"X-Test": "1"},
         },
-        "selection": {"name": "unused"},
+        "selection": {"name": selection_name},
         "output": {"path": "./output/config.json"},
     }
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -24,7 +24,7 @@ def _write_config(path: Path) -> None:
 
 def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     config_path = tmp_path / "config.json"
-    _write_config(config_path)
+    _write_config(config_path, selection_name="节点1")
 
     captured = {}
 
@@ -61,13 +61,16 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
 
     out = capsys.readouterr()
     assert "1 个节点" in out.out
+    assert "已匹配到目标节点: 节点1" in out.out
+    assert "协议: vmess" in out.out
+    assert "地址: mock.example.com:443" in out.out
     assert "--inspect" in out.out
     assert out.err == ""
 
 
 def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     config_path = tmp_path / "config.json"
-    _write_config(config_path)
+    _write_config(config_path, selection_name="节点A")
 
     monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
     monkeypatch.setattr(
@@ -132,4 +135,35 @@ def test_cli_missing_config(tmp_path, capsys):
 
     out = capsys.readouterr()
     assert "配置文件不存在" in out.err
+    assert out.out == ""
+
+
+def test_cli_selection_not_found(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    _write_config(config_path, selection_name="不存在")
+
+    monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
+    monkeypatch.setattr(
+        cli,
+        "parse_subscription",
+        lambda payload: [
+            SubscriptionNode(
+                protocol="vmess",
+                uri="vmess://a",
+                password="ida",
+                host="a.example.com",
+                port=443,
+                sni=None,
+                remark="节点A",
+            )
+        ],
+    )
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 1
+
+    out = capsys.readouterr()
+    assert "节点选择失败" in out.err
+    assert "未找到名称为 '不存在'" in out.err
     assert out.out == ""

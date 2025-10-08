@@ -12,3 +12,7 @@ class SubscriptionParseError(SubscriptionError):
 
 class SelectionError(RuntimeError):
     """Raised when selecting desired nodes fails."""
+
+
+class RenderError(RuntimeError):
+    """Raised when rendering output files fails."""

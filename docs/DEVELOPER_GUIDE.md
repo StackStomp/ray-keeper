@@ -25,11 +25,12 @@
 | `ray_keeper/__init__.py` | 暴露包级公共 API，便于将包作为库导入使用。
 | `ray_keeper/models.py` | 定义核心数据模型；`SubscriptionNode` 提供 `protocol/uri/password/host/port/sni/remark` 等字段。
 | `ray_keeper/errors.py` | 定义订阅与选择相关异常类型（`Subscription*`、`SelectionError` 等）。
-| `ray_keeper/cli.py` | 命令行入口，实现配置加载、订阅抓取、解析节点以及调试选项。
+| `ray_keeper/cli.py` | 命令行入口，实现配置加载、订阅抓取、节点解析、选择与结果渲染。|
 | `ray_keeper/__main__.py` | 支持 `python -m ray_keeper` 入口，委托给 CLI。 |
 | `ray_keeper/subscription/fetcher.py` | 实现对机场订阅链接的 HTTP 拉取与错误处理。
 | `ray_keeper/subscription/parser.py` | 解析订阅内容，提取 vmess 及其他协议的节点信息。
 | `ray_keeper/selection/selector.py` | Selection 策略：按 `selection.name` 精确匹配节点备注并返回结果。 |
+| `ray_keeper/output/templates/v2ray_base.json` | V2Ray 模板文件，仅包含公共 inbounds/routing 与 direct 出口；渲染时会按协议插入具体节点。|
 | `sample/config.example.json` | 示例配置，预留订阅链接位置，便于本地调试与演示。 |
 | `tests/` | Pytest 用例目录，覆盖订阅抓取、解析、选择与 CLI 主流程。
 | `README.md` | 面向终端用户的说明文档。
@@ -43,7 +44,7 @@
 - 新增模块、函数需配备简要文档字符串，必要时添加类型注解。
 - **保持测试通过**：提交前必须保证 `pytest` 全绿，并避免引入无覆盖的核心逻辑。
 - 对外部依赖需在 `requirements.txt` 中显式声明，版本固定以便可复现。
-- 避免直接在业务代码中执行网络请求或磁盘操作的副作用测试，推荐使用 monkeypatch/fixture 打桩；CLI 流程可参考 `tests/test_cli.py`。
+- 避免直接在业务代码中执行网络请求或磁盘操作的副作用测试，推荐使用 monkeypatch/fixture 打桩；CLI & 渲染流程可参考 `tests/test_cli.py` 与 `tests/test_output.py`。
 
 ## 运行测试
 

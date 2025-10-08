@@ -9,7 +9,12 @@ from ray_keeper import SubscriptionNode
 from ray_keeper import cli
 
 
-def _write_config(path: Path, *, selection_name: str = "示例节点名称") -> None:
+def _write_config(
+    path: Path,
+    *,
+    selection_name: str = "示例节点名称",
+    output_path: Path,
+) -> None:
     payload = {
         "subscription": {
             "url": "https://example.com/sub",
@@ -17,14 +22,15 @@ def _write_config(path: Path, *, selection_name: str = "示例节点名称") -> 
             "headers": {"X-Test": "1"},
         },
         "selection": {"name": selection_name},
-        "output": {"path": "./output/config.json"},
+        "output": {"path": str(output_path)},
     }
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     config_path = tmp_path / "config.json"
-    _write_config(config_path, selection_name="节点1")
+    output_path = tmp_path / "generated.json"
+    _write_config(config_path, selection_name="节点1", output_path=output_path)
 
     captured = {}
 
@@ -36,12 +42,12 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
         captured["parse_payload"] = payload
         return [
             SubscriptionNode(
-                protocol="vmess",
-                uri="vmess://mock",
+                protocol="trojan",
+                uri="trojan://id@mock.example.com",
                 password="id",
                 host="mock.example.com",
                 port=443,
-                sni=None,
+                sni="mock.example.com",
                 remark="节点1",
             )
         ]
@@ -62,30 +68,35 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     out = capsys.readouterr()
     assert "1 个节点" in out.out
     assert "已匹配到目标节点: 节点1" in out.out
-    assert "协议: vmess" in out.out
+    assert "协议: trojan" in out.out
     assert "地址: mock.example.com:443" in out.out
+    assert f"配置文件已写入: {output_path.resolve()}" in out.out
     assert "--inspect" in out.out
+    assert "如需查看完整节点列表" in out.out
+    assert output_path.exists()
+
+    written = json.loads(output_path.read_text(encoding="utf-8"))
+    server = written["outbounds"][0]["settings"]["servers"][0]
+    assert server == {
+        "address": "mock.example.com",
+        "port": 443,
+        "password": "id",
+    }
+    assert written["outbounds"][0]["streamSettings"]["tlsSettings"]["serverName"] == "mock.example.com"
+    assert any(ob.get("protocol") == "freedom" for ob in written["outbounds"][1:])
     assert out.err == ""
 
 
 def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     config_path = tmp_path / "config.json"
-    _write_config(config_path, selection_name="节点A")
+    output_path = tmp_path / "inspect.json"
+    _write_config(config_path, selection_name="节点B", output_path=output_path)
 
     monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
     monkeypatch.setattr(
         cli,
         "parse_subscription",
         lambda payload: [
-            SubscriptionNode(
-                protocol="vmess",
-                uri="vmess://a",
-                password="ida",
-                host="a.example.com",
-                port=443,
-                sni=None,
-                remark="节点A",
-            ),
             SubscriptionNode(
                 protocol="trojan",
                 uri="trojan://b",
@@ -106,15 +117,6 @@ def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     printed = json.loads(out.out)
     assert printed == [
         {
-            "protocol": "vmess",
-            "uri": "vmess://a",
-            "password": "ida",
-            "host": "a.example.com",
-            "port": 443,
-            "sni": None,
-            "remark": "节点A",
-        },
-        {
             "protocol": "trojan",
             "uri": "trojan://b",
             "password": "pwd",
@@ -122,9 +124,13 @@ def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
             "port": 443,
             "sni": "b.example.com",
             "remark": "节点B",
-        },
+        }
     ]
     assert out.err == ""
+    assert output_path.exists()
+    rendered = json.loads(output_path.read_text(encoding="utf-8"))
+    assert rendered["outbounds"][0]["protocol"] == "trojan"
+    assert any(ob.get("protocol") == "freedom" for ob in rendered["outbounds"][1:])
 
 
 def test_cli_missing_config(tmp_path, capsys):
@@ -140,7 +146,8 @@ def test_cli_missing_config(tmp_path, capsys):
 
 def test_cli_selection_not_found(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     config_path = tmp_path / "config.json"
-    _write_config(config_path, selection_name="不存在")
+    output_path = tmp_path / "missing.json"
+    _write_config(config_path, selection_name="不存在", output_path=output_path)
 
     monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
     monkeypatch.setattr(
@@ -167,3 +174,69 @@ def test_cli_selection_not_found(monkeypatch: pytest.MonkeyPatch, tmp_path, caps
     assert "节点选择失败" in out.err
     assert "未找到名称为 '不存在'" in out.err
     assert out.out == ""
+    assert not output_path.exists()
+
+
+def test_cli_render_non_trojan(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "should_not_create.json"
+    _write_config(config_path, selection_name="节点A", output_path=output_path)
+
+    monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
+    monkeypatch.setattr(
+        cli,
+        "parse_subscription",
+        lambda payload: [
+            SubscriptionNode(
+                protocol="vmess",
+                uri="vmess://a",
+                password="ida",
+                host="a.example.com",
+                port=443,
+                sni=None,
+                remark="节点A",
+            )
+        ],
+    )
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 1
+
+    out = capsys.readouterr()
+    assert "配置渲染失败" in out.err
+    assert "仅支持 Trojan" in out.err or "仅支持" in out.err
+    assert not output_path.exists()
+
+
+def test_cli_output_path_relative(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    config_path = config_dir / "config.json"
+    output_rel = Path("rel-output.json")
+    _write_config(config_path, selection_name="节点1", output_path=output_rel)
+
+    def fake_fetch(url: str, headers, timeout: float) -> str:  # noqa: ANN001
+        return "raw"
+
+    def fake_parse(payload: str):  # noqa: ANN001
+        return [
+            SubscriptionNode(
+                protocol="trojan",
+                uri="trojan://id@host",
+                password="id",
+                host="host",
+                port=443,
+                sni=None,
+                remark="节点1",
+            )
+        ]
+
+    monkeypatch.setattr(cli, "fetch_subscription", fake_fetch)
+    monkeypatch.setattr(cli, "parse_subscription", fake_parse)
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 0
+    output_path = (config_dir / output_rel).resolve()
+    assert output_path.exists()

@@ -7,8 +7,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .errors import SelectionError, SubscriptionError
+from .errors import RenderError, SelectionError, SubscriptionError
 from .models import SubscriptionNode
+from .output.renderer import render_v2ray_config
 from .selection import select_node_by_name
 from .subscription.fetcher import DEFAULT_TIMEOUT, fetch_subscription
 from .subscription.parser import parse_subscription
@@ -114,12 +115,31 @@ def _extract_selection_name(config: dict[str, Any]) -> str:
     return name.strip()
 
 
+def _extract_output_path(config: dict[str, Any], base_path: Path) -> Path:
+    try:
+        output_cfg = config["output"]
+    except KeyError as exc:
+        raise CLIError("配置文件缺少 output 字段。") from exc
+
+    if not isinstance(output_cfg, dict):
+        raise CLIError("output 字段必须是对象。")
+
+    path_value = output_cfg.get("path")
+    if not isinstance(path_value, str) or not path_value.strip():
+        raise CLIError("output.path 必须是非空字符串。")
+
+    raw_path = Path(path_value.strip())
+    if not raw_path.is_absolute():
+        return (base_path.parent / raw_path).resolve()
+    return raw_path
+
+
 def _format_nodes(nodes: Sequence) -> str:
     payload = [asdict(node) for node in nodes]
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-def _summarize_selection(node: SubscriptionNode) -> Sequence[str]:
+def _summarize_selection(node: SubscriptionNode, output_path: Path) -> Sequence[str]:
     display_name = node.remark or node.uri
     lines = [f"已匹配到目标节点: {display_name}"]
 
@@ -133,6 +153,8 @@ def _summarize_selection(node: SubscriptionNode) -> Sequence[str]:
     if node.sni:
         lines.append(f"SNI: {node.sni}")
 
+    lines.append(f"配置文件已写入: {output_path}")
+
     return lines
 
 
@@ -145,9 +167,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = _load_config(config_path)
         url, headers, timeout = _extract_subscription_settings(config)
         selection_name = _extract_selection_name(config)
+        output_path = _extract_output_path(config, config_path)
         raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
         nodes = parse_subscription(raw_payload)
         selected_node = select_node_by_name(nodes, selection_name)
+        render_v2ray_config(selected_node, output_path)
     except CLIError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 1
@@ -157,6 +181,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SelectionError as exc:
         print(f"节点选择失败: {exc}", file=sys.stderr)
         return 1
+    except RenderError as exc:
+        print(f"配置渲染失败: {exc}", file=sys.stderr)
+        return 1
 
     if args.inspect:
         print(_format_nodes(nodes))
@@ -164,9 +191,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             "订阅已成功解析，共获取 {count} 个节点。".format(count=len(nodes))
         )
-        for line in _summarize_selection(selected_node):
+        for line in _summarize_selection(selected_node, output_path):
             print(line)
-        print("后续版本会根据配置写出 V2Ray 文件，当前可使用 --inspect 查看节点详情。")
+        print("如需查看完整节点列表，可使用 --inspect。")
 
     return 0
 

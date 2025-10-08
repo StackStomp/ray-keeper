@@ -27,7 +27,7 @@
   - `sni`：SNI/Peer 等域名信息（若存在）。
   - `remark`：节点备注，来源于 vmess 的 `ps` 字段或 URI `#` 片段。
 
-4. 默认模式会按照 `selection.name` 精确匹配节点并打印匹配摘要；若未找到目标名称，命令会以错误码退出。后续版本将依据所选节点生成 V2Ray 配置文件。
+4. 默认模式会按照 `selection.name` 精确匹配节点、渲染 Trojan 专用 V2Ray 配置，并将结果写入 `output.path`；若未找到目标名称或所选节点非 Trojan 协议，命令会以错误码退出。
 
 ## 配置字段
 
@@ -43,7 +43,8 @@
   - 未命中时 CLI 返回非零退出码并列出最多 5 个候选名称，便于快速调整。
 
 ### `output`
-- `path` *(string, 必填)*：生成的 V2Ray 配置文件输出路径，可为相对或绝对路径。
+- `path` *(string, 必填)*：生成的 V2Ray 配置文件输出路径，可为相对或绝对路径。若为相对路径，将相对于配置文件所在目录解析。
+- 当前版本仅支持 Trojan 协议节点；模板位于 `ray_keeper/output/templates/v2ray_base.json`，包含公共 inbounds/routing 及 `freedom` 出口，Trojan 出口会在渲染时动态插入，可按需修改模板扩展其他公共规则。
 
 ### 最小示例
 

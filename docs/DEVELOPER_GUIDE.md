@@ -25,7 +25,7 @@
 | `ray_keeper/__init__.py` | 暴露包级公共 API，便于将包作为库导入使用。
 | `ray_keeper/models.py` | 定义核心数据模型；`SubscriptionNode` 提供 `protocol/uri/password/host/port/sni/remark` 等字段。
 | `ray_keeper/errors.py` | 定义订阅与选择相关异常类型（`Subscription*`、`SelectionError` 等）。
-| `ray_keeper/cli.py` | 命令行入口，实现配置加载、订阅抓取、节点解析、选择与结果渲染。|
+| `ray_keeper/cli.py` | 命令行入口，实现配置加载、订阅抓取、节点解析、选择与结果渲染，并提供 `--loop` 守护模式。|
 | `ray_keeper/__main__.py` | 支持 `python -m ray_keeper` 入口，委托给 CLI。 |
 | `ray_keeper/subscription/fetcher.py` | 实现对机场订阅链接的 HTTP 拉取与错误处理。
 | `ray_keeper/subscription/parser.py` | 解析订阅内容，提取 vmess 及其他协议的节点信息。

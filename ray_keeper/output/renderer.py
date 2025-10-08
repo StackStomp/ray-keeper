@@ -13,12 +13,16 @@ TEMPLATE_PATH = Path(__file__).with_name("templates").joinpath("v2ray_base.json"
 
 
 def render_v2ray_config(node: SubscriptionNode, output_path: Path) -> None:
+    filled = build_v2ray_config(node)
+    _write_json(output_path, filled)
+
+
+def build_v2ray_config(node: SubscriptionNode) -> Dict[str, Any]:
     if node.protocol.lower() != TROJAN_PROTOCOL:
         raise RenderError("当前仅支持 Trojan 协议的节点导出。")
 
     template = _load_template()
-    filled = _apply_trojan_node(template, node)
-    _write_json(output_path, filled)
+    return _apply_trojan_node(template, node)
 
 
 def _load_template() -> Dict[str, Any]:

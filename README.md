@@ -30,6 +30,8 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
 
   > 请先在 `sample/config.example.json` 中填写实际订阅链接。
 
+  当配置文件包含 `loop` 段落时，直接运行 `ray-keeper --config sample/config.example.json` 即会进入守护模式，自动轮询并在配置变化时刷新；无需额外 CLI 开关。
+
   输出的 JSON 中每个节点会包含以下字段：
 
   - `protocol`：协议名，例如 `vmess`、`trojan`。
@@ -58,6 +60,11 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
 - `path` *(string, 必填)*：生成的 V2Ray 配置文件输出路径，可为相对或绝对路径。若为相对路径，将相对于配置文件所在目录解析。
 - 当前版本仅支持 Trojan 协议节点；模板位于 `ray_keeper/output/templates/v2ray_base.json`，包含公共 inbounds/routing 及 `freedom` 出口，Trojan 出口会在渲染时动态插入，可按需修改模板扩展其他公共规则。
 
+### `loop`
+- *(object, 可选)*：出现即启用守护模式；无需额外命令行参数。
+- `interval_minutes` *(number, 必填)*：轮询间隔，单位为分钟，必须大于 0。程序会在每轮迭代后休眠指定时间。
+- 守护模式下每次采集都会与当前输出比较，仅在配置有变化时才写入文件并触发 `post_command`。
+
 ### `post_command`
 - *(string, 可选)*：当生成的配置文件写入成功后执行的命令，常用于重启 V2Ray / Nginx 等进程。例如：`"systemctl restart v2ray"`。
 - 命令以 shell 方式执行，返回非零退出码时 CLI 会终止并返回错误码。
@@ -74,6 +81,9 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
   },
   "output": {
     "path": "./output/config.json"
+  },
+  "loop": {
+    "interval_minutes": 5
   },
   "post_command": "systemctl restart v2ray"
 }

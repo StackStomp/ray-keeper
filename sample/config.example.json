@@ -9,5 +9,8 @@
   "output": {
     "path": "./output/config.json"
   },
+  "loop": {
+    "interval_minutes": 5
+  },
   "post_command": "systemctl restart v2ray"
 }

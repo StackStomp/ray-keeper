@@ -15,6 +15,7 @@ def _write_config(
     selection_name: str = "示例节点名称",
     output_path: Path,
     post_command: str | None = None,
+    loop_interval: float | None = None,
 ) -> None:
     payload = {
         "subscription": {
@@ -27,6 +28,8 @@ def _write_config(
     }
     if post_command is not None:
         payload["post_command"] = post_command
+    if loop_interval is not None:
+        payload["loop"] = {"interval_minutes": loop_interval}
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
@@ -189,6 +192,105 @@ def test_cli_invalid_post_command(tmp_path, capsys):
     assert exit_code == 1
     out = capsys.readouterr()
     assert "post_command 必须是非空字符串" in out.err
+
+
+def test_cli_loop_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+    _write_config(config_path, output_path=output_path, loop_interval=0.5)
+
+    captured: dict[str, object] = {}
+
+    def fake_run_loop(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+
+    monkeypatch.setattr(cli, "_run_loop", fake_run_loop)
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 0
+    assert captured["selection_name"] == "示例节点名称"
+    assert captured["output_path"] == output_path.resolve()
+    assert captured["loop_settings"].interval_minutes == 0.5
+
+
+def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+    _write_config(config_path, output_path=output_path, loop_interval=0.5)
+
+    called = {"count": 0}
+
+    def fake_run_loop(**kwargs):  # noqa: ANN003
+        called["count"] += 1
+
+    monkeypatch.setattr(cli, "_run_loop", fake_run_loop)
+
+def test_cli_loop_conflicts_with_inspect(tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+    _write_config(config_path, output_path=output_path, loop_interval=1.0)
+
+    exit_code = cli.main(["--config", str(config_path), "--inspect"])
+
+    assert exit_code == 1
+    out = capsys.readouterr()
+    assert "--inspect 与 loop" in out.err
+
+
+def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    output_path = tmp_path / "generated.json"
+    state = {"iteration": 0}
+
+    def fake_fetch(url, headers, timeout):  # noqa: ANN001
+        state["iteration"] += 1
+        return "raw"
+
+    def fake_parse(payload):  # noqa: ANN001
+        return [
+            SubscriptionNode(
+                protocol="trojan",
+                uri="trojan://node",
+                password="pwd",
+                host="example.com",
+                port=443,
+                sni=None,
+                remark="节点",
+            )
+        ]
+
+    def fake_select(nodes, name):  # noqa: ANN001
+        return nodes[0]
+
+    post_calls: list[str] = []
+
+    def fake_post(command: str) -> None:
+        post_calls.append(command)
+
+    monkeypatch.setattr(cli, "fetch_subscription", fake_fetch)
+    monkeypatch.setattr(cli, "parse_subscription", fake_parse)
+    monkeypatch.setattr(cli, "select_node_by_name", fake_select)
+    monkeypatch.setattr(cli, "_run_post_command", fake_post)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+
+    cli._run_loop(  # type: ignore[attr-defined]
+        url="https://example.com/sub",
+        headers=None,
+        timeout=15.0,
+        selection_name="节点",
+        output_path=output_path,
+        post_command="echo hi",
+        loop_settings=cli.LoopSettings(interval_minutes=0.01),
+        max_iterations=2,
+    )
+
+    assert output_path.exists()
+    rendered = json.loads(output_path.read_text(encoding="utf-8"))
+    assert rendered["outbounds"][0]["protocol"] == "trojan"
+    assert post_calls == ["echo hi"]
+
+    out = capsys.readouterr()
+    assert "配置无变化" in out.out
 
 
 def test_cli_missing_config(tmp_path, capsys):

@@ -4,13 +4,14 @@ import argparse
 import json
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+import time
 
 from .errors import RenderError, SelectionError, SubscriptionError
 from .models import SubscriptionNode
-from .output.renderer import render_v2ray_config
+from .output.renderer import build_v2ray_config, render_v2ray_config
 from .selection import select_node_by_name
 from .subscription.fetcher import DEFAULT_TIMEOUT, fetch_subscription
 from .subscription.parser import parse_subscription
@@ -18,6 +19,11 @@ from .subscription.parser import parse_subscription
 
 class CLIError(RuntimeError):
     """命令行异常。"""
+
+
+@dataclass(frozen=True)
+class LoopSettings:
+    interval_minutes: float
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -135,6 +141,28 @@ def _extract_output_path(config: dict[str, Any], base_path: Path) -> Path:
     return raw_path
 
 
+def _extract_loop_settings(config: dict[str, Any]) -> LoopSettings | None:
+    loop_cfg = config.get("loop")
+    if loop_cfg is None:
+        return None
+    if not isinstance(loop_cfg, dict):
+        raise CLIError("loop 字段必须是对象。")
+
+    if "interval_minutes" not in loop_cfg:
+        raise CLIError("loop.interval_minutes 必须提供。")
+
+    interval_value = loop_cfg["interval_minutes"]
+    try:
+        interval = float(interval_value)
+    except (TypeError, ValueError) as exc:
+        raise CLIError("loop.interval_minutes 必须是数字。") from exc
+
+    if interval <= 0:
+        raise CLIError("loop.interval_minutes 必须大于 0。")
+
+    return LoopSettings(interval_minutes=interval)
+
+
 def _extract_post_command(config: dict[str, Any]) -> str | None:
     post_command = config.get("post_command")
     if post_command is None:
@@ -180,6 +208,97 @@ def _run_post_command(command: str) -> None:
         raise CLIError(f"无法执行后处理命令: {command}") from exc
 
 
+def _render_config_text(node: SubscriptionNode) -> str:
+    config_payload = build_v2ray_config(node)
+    return json.dumps(config_payload, ensure_ascii=False, indent=2)
+
+
+def _write_text(path: Path, content: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    except OSError as exc:
+        raise CLIError(f"写入配置文件失败: {path}") from exc
+
+
+def _run_loop(
+    *,
+    url: str,
+    headers: Mapping[str, str] | None,
+    timeout: float,
+    selection_name: str,
+    output_path: Path,
+    post_command: str | None,
+    loop_settings: LoopSettings,
+    max_iterations: int | None = None,
+) -> None:
+    print(
+        "守护模式已启动，间隔 {minutes:g} 分钟。按 Ctrl+C 退出。".format(
+            minutes=loop_settings.interval_minutes
+        )
+    )
+
+    interval_seconds = loop_settings.interval_minutes * 60
+    iteration = 0
+
+    while True:
+        iteration += 1
+        try:
+            raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
+            nodes = parse_subscription(raw_payload)
+            selected_node = select_node_by_name(nodes, selection_name)
+            rendered_text = _render_config_text(selected_node)
+
+            existing_text = None
+            if output_path.exists():
+                try:
+                    existing_text = output_path.read_text(encoding="utf-8")
+                except OSError as exc:
+                    print(
+                        f"[循环] 无法读取现有配置: {exc}",
+                        file=sys.stderr,
+                    )
+
+            changed = rendered_text != existing_text
+
+            print(
+                "[循环] 第 {iteration} 次执行，抓取到 {count} 个节点。".format(
+                    iteration=iteration, count=len(nodes)
+                )
+            )
+
+            if changed:
+                _write_text(output_path, rendered_text)
+                for line in _summarize_selection(selected_node, output_path):
+                    print(line)
+                print("如需查看完整节点列表，可使用 --inspect。")
+
+                if post_command:
+                    try:
+                        _run_post_command(post_command)
+                    except CLIError as exc:
+                        print(f"[循环] 后处理命令失败: {exc}", file=sys.stderr)
+            else:
+                print("[循环] 配置无变化，跳过写入。")
+
+        except KeyboardInterrupt:
+            print("收到终止信号，守护循环结束。")
+            return
+        except (SubscriptionError, SelectionError, RenderError, CLIError) as exc:
+            print(f"[循环] 第 {iteration} 次执行失败: {exc}", file=sys.stderr)
+        except Exception as exc:  # pragma: no cover - unexpected safety
+            print(f"[循环] 未预期异常: {exc}", file=sys.stderr)
+
+        if max_iterations is not None and iteration >= max_iterations:
+            return
+
+        try:
+            time.sleep(interval_seconds)
+        except KeyboardInterrupt:
+            print("收到终止信号，守护循环结束。")
+            return
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -188,17 +307,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     selected_node: SubscriptionNode | None = None
     output_path: Path | None = None
     post_command: str | None = None
+    loop_settings: LoopSettings | None = None
 
     try:
+        # load and check all config/options
         config = _load_config(config_path)
+        loop_settings = _extract_loop_settings(config)
+
+        if args.inspect and loop_settings is not None:
+            raise CLIError("--inspect 与 loop 不能同时使用。")
+
         post_command = _extract_post_command(config)
         url, headers, timeout = _extract_subscription_settings(config)
-        raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
-        nodes = parse_subscription(raw_payload)
+        selection_name = _extract_selection_name(config)
+        output_path = _extract_output_path(config, config_path)
 
         if args.inspect:
+            raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
+            nodes = parse_subscription(raw_payload)
             print(_format_nodes(nodes))
             return 0
+
+        if loop_settings is not None:
+            _run_loop(
+                url=url,
+                headers=headers,
+                timeout=timeout,
+                selection_name=selection_name,
+                output_path=output_path,
+                post_command=post_command,
+                loop_settings=loop_settings,
+            )
+            return 0
+
+        raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
+        nodes = parse_subscription(raw_payload)
 
         selection_name = _extract_selection_name(config)
         output_path = _extract_output_path(config, config_path)

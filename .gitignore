@@ -25,5 +25,5 @@ htmlcov/
 .idea/
 
 # Local artifacts
-output/
+/output/
 cache/

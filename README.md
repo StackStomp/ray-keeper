@@ -6,6 +6,18 @@
 - 精确匹配单个节点名称。
 - 将节点写入指定路径的 V2Ray 配置文件。
 
+## 安装
+
+```powershell
+pip install ray-keeper
+```
+
+或在仓库根目录构建 wheel 后安装：
+
+```powershell
+pip install dist/ray_keeper-0.1.0-py3-none-any.whl
+```
+
 ## 快速开始
 
 1. 克隆或下载本仓库，并在根目录放置配置文件（示例见下）。
@@ -13,7 +25,7 @@
 3. 运行 CLI，并先使用 `--inspect` 选项查看解析效果：
 
   ```powershell
-  python -m ray_keeper --config sample/config.example.json --inspect
+  ray-keeper --config sample/config.example.json --inspect
   ```
 
   > 请先在 `sample/config.example.json` 中填写实际订阅链接。

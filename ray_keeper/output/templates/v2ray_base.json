@@ -1,0 +1,80 @@
+{
+  "inbounds": [
+    {
+      "protocol": "socks",
+      "port": 2000,
+      "listen": "0.0.0.0",
+      "settings": {
+        "udpEnabled": true
+      }
+    },
+    {
+      "protocol": "http",
+      "port": 2001,
+      "listen": "0.0.0.0",
+      "settings": {}
+    },
+    {
+      "tag": "ml-direct-socks",
+      "protocol": "socks",
+      "port": 2002,
+      "listen": "0.0.0.0",
+      "settings": {
+        "udpEnabled": true
+      }
+    },
+    {
+      "tag": "ml-direct-http",
+      "protocol": "http",
+      "port": 2003,
+      "listen": "0.0.0.0",
+      "settings": {}
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {}
+    }
+  ],
+  "routing": {
+    "domainStrategy": "IPOnDemand",
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "chdbits.co"
+        ],
+        "inboundTag": [
+          "ml-direct-socks",
+          "ml-direct-http"
+        ],
+        "outboundTag": "proxy"
+      },
+      {
+        "type": "field",
+        "domain": [
+          "geosite:cn"
+        ],
+        "inboundTag": [
+          "ml-direct-socks",
+          "ml-direct-http"
+        ],
+        "outboundTag": "direct"
+      },
+      {
+        "type": "field",
+        "ip": [
+          "geoip:cn",
+          "geoip:private"
+        ],
+        "inboundTag": [
+          "ml-direct-socks",
+          "ml-direct-http"
+        ],
+        "outboundTag": "direct"
+      }
+    ]
+  }
+}

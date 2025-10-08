@@ -70,3 +70,40 @@
 3. 变更完成后运行 `pytest`，必要时补充手动验证步骤。
 4. 更新相关文档（`README.md`、本指南、示例配置等），确保用户与开发者都能同步信息。
 5. 提交前自检：依赖声明、代码格式、注释与命名是否符合约定。
+
+## 发布与打包
+
+1. 确保虚拟环境已安装 `build` 工具：
+
+   ```powershell
+   ./venv/Scripts/python.exe -m pip install --upgrade build
+   ```
+
+2. 运行打包命令生成 wheel（产物位于 `dist/` 目录）：
+
+   ```powershell
+   ./venv/Scripts/python.exe -m build --wheel
+   ```
+
+3. 检查 wheel 内容是否包含 `ray_keeper/output/templates/v2ray_base.json` 等关键文件：
+
+   ```powershell
+   ./venv/Scripts/python.exe -m zipfile -l dist/ray_keeper-0.1.0-py3-none-any.whl
+   ```
+
+4. 推送前可在本地或 TestPyPI 环境验证安装：
+
+   ```powershell
+   pip install dist/ray_keeper-0.1.0-py3-none-any.whl
+   ray-keeper --help
+   ```
+
+5. 上传到 PyPI 前，使用 `twine` 进行校验与发布：
+
+   ```powershell
+   pip install --upgrade twine
+   twine check dist/*
+   twine upload dist/*
+   ```
+
+上述命令需在确认版本号与元数据正确无误后再执行，如需更新版本，保持 `pyproject.toml` 与 `ray_keeper/__init__.py` 的 `__version__` 同步。

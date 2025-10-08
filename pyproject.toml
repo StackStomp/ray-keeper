@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.24.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ray-keeper"
+version = "0.1.0"
+description = "Streamline a single subscription into a focused V2Ray configuration."
+readme = { file = "README.md", content-type = "text/markdown" }
+requires-python = ">=3.10"
+dependencies = [
+  "httpx>=0.28,<0.29",
+]
+authors = [
+  { name = "StackStomp", email = "StackStomp@gamil.com" }
+]
+keywords = ["v2ray", "proxy", "subscription", "cli"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: System Administrators",
+  "License :: Other/Proprietary License",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Topic :: Internet",
+  "Topic :: System :: Networking",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/StackStomp/ray-keeper"
+Repository = "https://github.com/StackStomp/ray-keeper"
+
+[project.scripts]
+ray-keeper = "ray_keeper.cli:main"
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = [
+  "ray_keeper",
+]
+include = [
+  "ray_keeper/output/templates/v2ray_base.json",
+  "ray_keeper/output/__init__.py",
+  "ray_keeper/output/renderer.py",
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "ray_keeper",
+  "README.md",
+  "requirements.txt",
+  "docs/DEVELOPER_GUIDE.md",
+  "sample/config.example.json",
+]

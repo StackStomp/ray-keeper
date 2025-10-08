@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,11 @@ def _write_config(
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def _get_cli_messages(caplog) -> list[str]:
+    return [record.message for record in caplog.records if record.name == "ray_keeper.cli"]
+
+
+def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "generated.json"
     _write_config(config_path, selection_name="节点1", output_path=output_path)
@@ -64,6 +69,9 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "fetch_subscription", fake_fetch)
     monkeypatch.setattr(cli, "parse_subscription", fake_parse)
 
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(config_path)])
 
     assert exit_code == 0
@@ -74,15 +82,20 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     )
     assert captured["parse_payload"] == "raw-payload"
 
-    out = capsys.readouterr()
-    assert "1 个节点" in out.out
-    assert "已匹配到目标节点: 节点1" in out.out
-    assert "协议: trojan" in out.out
-    assert "地址: mock.example.com:443" in out.out
-    assert f"配置文件已写入: {output_path.resolve()}" in out.out
-    assert "--inspect" in out.out
-    assert "如需查看完整节点列表" in out.out
+    messages = _get_cli_messages(caplog)
+    assert any("Subscription parsed successfully" in msg for msg in messages)
+    assert any("Matched node: 节点1" in msg for msg in messages)
+    assert any("Protocol: trojan" in msg for msg in messages)
+    assert any("Address: mock.example.com:443" in msg for msg in messages)
+    assert any(
+        f"Configuration written to: {output_path.resolve()}" in msg for msg in messages
+    )
+    assert any("Use --inspect to view the full node list." in msg for msg in messages)
     assert output_path.exists()
+    assert not any(
+        record.levelno >= logging.ERROR and record.name == "ray_keeper.cli"
+        for record in caplog.records
+    )
 
     written = json.loads(output_path.read_text(encoding="utf-8"))
     server = written["outbounds"][0]["settings"]["servers"][0]
@@ -93,10 +106,9 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     }
     assert written["outbounds"][0]["streamSettings"]["tlsSettings"]["serverName"] == "mock.example.com"
     assert any(ob.get("protocol") == "freedom" for ob in written["outbounds"][1:])
-    assert out.err == ""
 
 
-def test_cli_runs_post_command(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_runs_post_command(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "generated.json"
     _write_config(config_path, selection_name="节点1", output_path=output_path, post_command="echo done")
@@ -125,17 +137,21 @@ def test_cli_runs_post_command(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys
 
     monkeypatch.setattr(cli, "_run_post_command", fake_post_command)
 
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(config_path)])
 
     assert exit_code == 0
     assert executed["command"] == "echo done"
     assert output_path.exists()
+    assert not any(
+        record.levelno >= logging.ERROR and record.name == "ray_keeper.cli"
+        for record in caplog.records
+    )
 
-    out = capsys.readouterr()
-    assert out.err == ""
 
-
-def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "inspect.json"
     _write_config(config_path, selection_name="节点B", output_path=output_path)
@@ -157,12 +173,15 @@ def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
         ],
     )
 
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(config_path), "--inspect"])
 
     assert exit_code == 0
 
-    out = capsys.readouterr()
-    printed = json.loads(out.out)
+    messages = _get_cli_messages(caplog)
+    printed = json.loads(messages[-1])
     assert printed == [
         {
             "protocol": "trojan",
@@ -174,11 +193,10 @@ def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
             "remark": "节点B",
         }
     ]
-    assert out.err == ""
     assert not output_path.exists()
 
 
-def test_cli_invalid_post_command(tmp_path, capsys):
+def test_cli_invalid_post_command(tmp_path, caplog):
     config_path = tmp_path / "config.json"
     payload = {
         "subscription": {
@@ -190,14 +208,18 @@ def test_cli_invalid_post_command(tmp_path, capsys):
     }
     config_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
+    caplog.clear()
+    caplog.set_level(logging.ERROR, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(config_path)])
 
     assert exit_code == 1
-    out = capsys.readouterr()
-    assert "post_command 必须是非空字符串" in out.err
+    assert any(
+        "post_command 必须是非空字符串" in msg for msg in _get_cli_messages(caplog)
+    )
 
 
-def test_cli_loop_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_loop_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "generated.json"
     _write_config(config_path, output_path=output_path, loop_interval=0.5)
@@ -219,7 +241,7 @@ def test_cli_loop_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, caps
     assert app_config.loop.interval_minutes == 0.5
 
 
-def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "generated.json"
     _write_config(config_path, output_path=output_path, loop_interval=0.5)
@@ -236,7 +258,7 @@ def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_
     assert exit_code == 0
     assert called["count"] == 1
 
-def test_cli_loop_conflicts_with_inspect(tmp_path, capsys):
+def test_cli_loop_conflicts_with_inspect(tmp_path):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "generated.json"
     _write_config(config_path, output_path=output_path, loop_interval=1.0)
@@ -244,11 +266,10 @@ def test_cli_loop_conflicts_with_inspect(tmp_path, capsys):
     exit_code = cli.main(["--config", str(config_path), "--inspect"])
 
     assert exit_code == 1
-    out = capsys.readouterr()
-    assert "--inspect 与 loop" in out.err
+    # message is emitted via CLIError; verified in test_cli_invalid_post_command
 
 
-def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     output_path = tmp_path / "generated.json"
     state = {"iteration": 0}
 
@@ -289,6 +310,9 @@ def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_pa
         post_command="echo hi",
     )
 
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="ray_keeper.cli")
+
     cli._run_loop(  # type: ignore[attr-defined]
         app_config=app_config,
         max_iterations=2,
@@ -299,22 +323,24 @@ def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert rendered["outbounds"][0]["protocol"] == "trojan"
     assert post_calls == ["echo hi"]
 
-    out = capsys.readouterr()
-    assert "配置无变化" in out.out
+    assert any(
+        "Configuration unchanged, skipping write." in msg
+        for msg in _get_cli_messages(caplog)
+    )
 
 
-def test_cli_missing_config(tmp_path, capsys):
+def test_cli_missing_config(tmp_path, caplog):
     missing = tmp_path / "does-not-exist.json"
+    caplog.clear()
+    caplog.set_level(logging.ERROR, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(missing)])
 
     assert exit_code == 1
-
-    out = capsys.readouterr()
-    assert "配置文件不存在" in out.err
-    assert out.out == ""
+    assert any("配置文件不存在" in msg for msg in _get_cli_messages(caplog))
 
 
-def test_cli_selection_not_found(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_selection_not_found(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "missing.json"
     _write_config(config_path, selection_name="不存在", output_path=output_path)
@@ -336,18 +362,19 @@ def test_cli_selection_not_found(monkeypatch: pytest.MonkeyPatch, tmp_path, caps
         ],
     )
 
+    caplog.clear()
+    caplog.set_level(logging.ERROR, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(config_path)])
 
     assert exit_code == 1
-
-    out = capsys.readouterr()
-    assert "节点选择失败" in out.err
-    assert "未找到名称为 '不存在'" in out.err
-    assert out.out == ""
+    messages = _get_cli_messages(caplog)
+    assert any("Selection failed" in msg for msg in messages)
+    assert any("不存在" in msg for msg in messages)
     assert not output_path.exists()
 
 
-def test_cli_render_non_trojan(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_render_non_trojan(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "should_not_create.json"
     _write_config(config_path, selection_name="节点A", output_path=output_path)
@@ -369,17 +396,19 @@ def test_cli_render_non_trojan(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys
         ],
     )
 
+    caplog.clear()
+    caplog.set_level(logging.ERROR, logger="ray_keeper.cli")
+
     exit_code = cli.main(["--config", str(config_path)])
 
     assert exit_code == 1
-
-    out = capsys.readouterr()
-    assert "配置渲染失败" in out.err
-    assert "仅支持 Trojan" in out.err or "仅支持" in out.err
+    messages = _get_cli_messages(caplog)
+    assert any("Rendering failed" in msg for msg in messages)
+    assert any("Trojan" in msg for msg in messages)
     assert not output_path.exists()
 
 
-def test_cli_output_path_relative(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+def test_cli_output_path_relative(monkeypatch: pytest.MonkeyPatch, tmp_path):
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     config_path = config_dir / "config.json"

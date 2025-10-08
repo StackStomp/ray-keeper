@@ -14,6 +14,7 @@ def _write_config(
     *,
     selection_name: str = "示例节点名称",
     output_path: Path,
+    post_command: str | None = None,
 ) -> None:
     payload = {
         "subscription": {
@@ -24,6 +25,8 @@ def _write_config(
         "selection": {"name": selection_name},
         "output": {"path": str(output_path)},
     }
+    if post_command is not None:
+        payload["post_command"] = post_command
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
@@ -87,6 +90,45 @@ def test_cli_runs_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     assert out.err == ""
 
 
+def test_cli_runs_post_command(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+    _write_config(config_path, selection_name="节点1", output_path=output_path, post_command="echo done")
+
+    monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
+    monkeypatch.setattr(
+        cli,
+        "parse_subscription",
+        lambda payload: [
+            SubscriptionNode(
+                protocol="trojan",
+                uri="trojan://node",
+                password="id",
+                host="host",
+                port=443,
+                sni=None,
+                remark="节点1",
+            )
+        ],
+    )
+
+    executed: dict[str, str] = {}
+
+    def fake_post_command(command: str) -> None:
+        executed["command"] = command
+
+    monkeypatch.setattr(cli, "_run_post_command", fake_post_command)
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 0
+    assert executed["command"] == "echo done"
+    assert output_path.exists()
+
+    out = capsys.readouterr()
+    assert out.err == ""
+
+
 def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     config_path = tmp_path / "config.json"
     output_path = tmp_path / "inspect.json"
@@ -128,6 +170,25 @@ def test_cli_inspect_mode(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
     ]
     assert out.err == ""
     assert not output_path.exists()
+
+
+def test_cli_invalid_post_command(tmp_path, capsys):
+    config_path = tmp_path / "config.json"
+    payload = {
+        "subscription": {
+            "url": "https://example.com/sub",
+        },
+        "selection": {"name": "节点"},
+        "output": {"path": "./out.json"},
+        "post_command": 123,
+    }
+    config_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 1
+    out = capsys.readouterr()
+    assert "post_command 必须是非空字符串" in out.err
 
 
 def test_cli_missing_config(tmp_path, capsys):

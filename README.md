@@ -58,6 +58,10 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
 - `path` *(string, 必填)*：生成的 V2Ray 配置文件输出路径，可为相对或绝对路径。若为相对路径，将相对于配置文件所在目录解析。
 - 当前版本仅支持 Trojan 协议节点；模板位于 `ray_keeper/output/templates/v2ray_base.json`，包含公共 inbounds/routing 及 `freedom` 出口，Trojan 出口会在渲染时动态插入，可按需修改模板扩展其他公共规则。
 
+### `post_command`
+- *(string, 可选)*：当生成的配置文件写入成功后执行的命令，常用于重启 V2Ray / Nginx 等进程。例如：`"systemctl restart v2ray"`。
+- 命令以 shell 方式执行，返回非零退出码时 CLI 会终止并返回错误码。
+
 ### 最小示例
 
 ```json
@@ -70,7 +74,8 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
   },
   "output": {
     "path": "./output/config.json"
-  }
+  },
+  "post_command": "systemctl restart v2ray"
 }
 ```
 

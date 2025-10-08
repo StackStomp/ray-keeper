@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -134,6 +135,15 @@ def _extract_output_path(config: dict[str, Any], base_path: Path) -> Path:
     return raw_path
 
 
+def _extract_post_command(config: dict[str, Any]) -> str | None:
+    post_command = config.get("post_command")
+    if post_command is None:
+        return None
+    if not isinstance(post_command, str) or not post_command.strip():
+        raise CLIError("post_command 必须是非空字符串。")
+    return post_command.strip()
+
+
 def _format_nodes(nodes: Sequence) -> str:
     payload = [asdict(node) for node in nodes]
     return json.dumps(payload, ensure_ascii=False, indent=2)
@@ -158,6 +168,18 @@ def _summarize_selection(node: SubscriptionNode, output_path: Path) -> Sequence[
     return lines
 
 
+def _run_post_command(command: str) -> None:
+    print(f"执行后处理命令: {command}")
+    try:
+        subprocess.run(command, shell=True, check=True)
+    except subprocess.CalledProcessError as exc:  # pragma: no cover - error path tested via CLI
+        raise CLIError(
+            f"后处理命令执行失败 (退出码 {exc.returncode}): {command}"
+        ) from exc
+    except OSError as exc:  # pragma: no cover
+        raise CLIError(f"无法执行后处理命令: {command}") from exc
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -165,9 +187,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     nodes: Sequence[SubscriptionNode] = []
     selected_node: SubscriptionNode | None = None
     output_path: Path | None = None
+    post_command: str | None = None
 
     try:
         config = _load_config(config_path)
+        post_command = _extract_post_command(config)
         url, headers, timeout = _extract_subscription_settings(config)
         raw_payload = fetch_subscription(url=url, headers=headers, timeout=timeout)
         nodes = parse_subscription(raw_payload)
@@ -180,6 +204,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         output_path = _extract_output_path(config, config_path)
         selected_node = select_node_by_name(nodes, selection_name)
         render_v2ray_config(selected_node, output_path)
+
+        if post_command:
+            _run_post_command(post_command)
 
         print(
             "订阅已成功解析，共获取 {count} 个节点。".format(count=len(nodes))

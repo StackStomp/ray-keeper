@@ -10,7 +10,11 @@
     "path": "./output/config.json"
   },
   "loop": {
-    "interval_minutes": 5
+    "interval_minutes": 5,
+    "web": {
+      "host": "127.0.0.1",
+      "port": 8765
+    }
   },
   "log": {
     "path": "./logs/ray-keeper.log",

@@ -38,6 +38,7 @@ class OutputConfig:
 @dataclass(frozen=True)
 class LoopConfig:
     interval_minutes: float
+    web: "WebConfig" | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,12 @@ class LogConfig:
     level: int
     max_size: int
     backup_count: int
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    host: str
+    port: int
 
 
 @dataclass(frozen=True)
@@ -195,7 +202,36 @@ def _parse_loop(config: Mapping[str, Any]) -> LoopConfig | None:
     if interval <= 0:
         raise ConfigurationError("loop.interval_minutes 必须大于 0。")
 
-    return LoopConfig(interval_minutes=interval)
+    web_cfg = _parse_loop_web(loop_cfg)
+
+    return LoopConfig(interval_minutes=interval, web=web_cfg)
+
+
+def _parse_loop_web(loop_cfg: Mapping[str, Any]) -> WebConfig | None:
+    web_cfg = loop_cfg.get("web")
+    if web_cfg is None:
+        return None
+
+    if not isinstance(web_cfg, Mapping):
+        raise ConfigurationError("loop.web 字段必须是对象。")
+
+    host_value = web_cfg.get("host", "127.0.0.1")
+    if not isinstance(host_value, str) or not host_value.strip():
+        raise ConfigurationError("loop.web.host 必须是非空字符串。")
+
+    port_value = web_cfg.get("port")
+    if port_value is None:
+        raise ConfigurationError("loop.web.port 必须提供。")
+
+    try:
+        port = int(port_value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("loop.web.port 必须是整数。") from exc
+
+    if port < 1 or port > 65535:
+        raise ConfigurationError("loop.web.port 必须在 1-65535 之间。")
+
+    return WebConfig(host=host_value.strip(), port=port)
 
 
 def _parse_log(config: Mapping[str, Any], *, base_path: Path) -> LogConfig | None:

@@ -17,6 +17,7 @@ from .output.renderer import build_v2ray_config, render_v2ray_config
 from .selection import select_node_by_name
 from .subscription.fetcher import fetch_subscription
 from .subscription.parser import parse_subscription
+from .web.server import LogWebServer, start_log_service
 
 
 logger = logging.getLogger(__name__)
@@ -265,12 +266,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("--inspect cannot be used with loop mode.")
         return 1
 
+    web_server: LogWebServer | None = None
+
     try:
         _configure_file_logging(app_config.log)
 
+        loop_settings = app_config.loop
+
         if args.inspect:
             _run_once(app_config=app_config, inspect=True)
-        elif app_config.loop is not None:
+        elif loop_settings is not None:
+            if loop_settings.web is not None:
+                log_path = app_config.log.path if app_config.log is not None else None
+                if log_path is None:
+                    logger.warning("Web 日志接口已启用，但 log.path 未配置，无法提供日志内容。")
+                try:
+                    web_server = start_log_service(
+                        host=loop_settings.web.host,
+                        port=loop_settings.web.port,
+                        log_path=log_path,
+                    )
+                except OSError as exc:
+                    raise CLIError(f"Failed to start web interface: {exc}") from exc
+
             _run_loop(app_config=app_config)
         else:
             _run_once(app_config=app_config, inspect=False)
@@ -288,6 +306,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("Rendering failed: %s", exc)
     except Exception as exc:
         logger.error("Unexpected error: %s", exc)
+
+    finally:
+        if web_server is not None:
+            web_server.stop()
 
     return 1
 

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import logging
+from pathlib import Path
 
 import pytest
 
-from ray_keeper.config import ConfigurationError, LoopConfig, load_config
+from ray_keeper.config import ConfigurationError, LoopConfig, WebConfig, load_config
 
 
 def _write(path: Path, payload: dict) -> None:
@@ -140,6 +140,81 @@ def test_load_config_log_custom_values(tmp_path):
     ],
 )
 def test_load_config_log_validation_errors(tmp_path, payload, message):
+    config_path = tmp_path / "config.json"
+    base = {
+        "subscription": {"url": "https://example.com/sub"},
+        "selection": {"name": "节点"},
+        "output": {"path": "./out.json"},
+    }
+
+    merged = base | payload
+    _write(config_path, merged)
+
+    with pytest.raises(ConfigurationError) as exc:
+        load_config(config_path)
+
+    assert message in str(exc.value)
+
+
+def test_load_config_loop_web(tmp_path):
+    config_path = tmp_path / "config.json"
+    payload = {
+        "subscription": {"url": "https://example.com/sub"},
+        "selection": {"name": "节点"},
+        "output": {"path": "./out.json"},
+        "loop": {
+            "interval_minutes": 2,
+            "web": {
+                "host": "0.0.0.0",
+                "port": 9000,
+            },
+        },
+    }
+    _write(config_path, payload)
+
+    cfg = load_config(config_path)
+
+    assert cfg.loop is not None
+    assert isinstance(cfg.loop, LoopConfig)
+    assert cfg.loop.web is not None
+    assert isinstance(cfg.loop.web, WebConfig)
+    assert cfg.loop.web.host == "0.0.0.0"
+    assert cfg.loop.web.port == 9000
+
+
+@pytest.mark.parametrize(
+    "payload,message",
+    [
+        (
+            {
+                "loop": {
+                    "interval_minutes": 1,
+                    "web": {"port": "bad"},
+                }
+            },
+            "loop.web.port",
+        ),
+        (
+            {
+                "loop": {
+                    "interval_minutes": 1,
+                    "web": {"host": "", "port": 8000},
+                }
+            },
+            "loop.web.host",
+        ),
+        (
+            {
+                "loop": {
+                    "interval_minutes": 1,
+                    "web": {},
+                }
+            },
+            "loop.web.port",
+        ),
+    ],
+)
+def test_load_config_loop_web_validation(tmp_path, payload, message):
     config_path = tmp_path / "config.json"
     base = {
         "subscription": {"url": "https://example.com/sub"},

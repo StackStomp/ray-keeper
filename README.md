@@ -64,6 +64,10 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
 - *(object, 可选)*：出现即启用守护模式；无需额外命令行参数。
 - `interval_minutes` *(number, 必填)*：轮询间隔，单位为分钟，必须大于 0。程序会在每轮迭代后休眠指定时间。
 - 守护模式下每次采集都会与当前输出比较，仅在配置有变化时才写入文件并触发 `post_command`。
+- `web` *(object, 可选)*：配置后将启动轻量级 Web 服务，用于查看日志（未来还会开放更多操作）。
+  - `host` *(string, 可选，默认 `127.0.0.1`)*：监听地址。
+  - `port` *(number, 必填)*：监听端口，建议选择仅在内网可访问的端口。
+  - 需与 `log.path` 搭配使用，才能在网页/接口中展示最新日志。
 
 ### `log`
 - *(object, 可选)*：配置日志落盘与轮转策略；若缺失，将仅输出到控制台。
@@ -90,7 +94,11 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
     "path": "./output/config.json"
   },
   "loop": {
-    "interval_minutes": 5
+    "interval_minutes": 5,
+    "web": {
+      "host": "127.0.0.1",
+      "port": 8765
+    }
   },
   "log": {
     "path": "./logs/ray-keeper.log",
@@ -101,6 +109,15 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
   "post_command": "systemctl restart v2ray"
 }
 ```
+
+### Web 日志接口
+
+当 `loop.web` 与 `log.path` 同时配置后，CLI 进入守护模式时会额外启动一个内置 Web 服务：
+
+- `GET /`：返回当前可用的接口列表。
+- `GET /api/logs?limit=200`：以 JSON 形式返回最新日志，`limit` 可用于限制返回行数。
+
+默认仅监听本地回环地址，如需对外开放请结合反向代理或鉴权能力谨慎处理。若未配置 `log.path`，接口会提示无法提供日志内容。
 
 ## 命令行选项
 

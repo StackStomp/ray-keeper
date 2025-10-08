@@ -21,6 +21,8 @@ def _write_config(
     post_command: str | None = None,
     loop_interval: float | None = None,
     log_path: Path | None = None,
+    web_host: str | None = None,
+    web_port: int | None = None,
 ) -> None:
     payload = {
         "subscription": {
@@ -33,8 +35,18 @@ def _write_config(
     }
     if post_command is not None:
         payload["post_command"] = post_command
+    loop_payload: dict[str, object] = {}
     if loop_interval is not None:
-        payload["loop"] = {"interval_minutes": loop_interval}
+        loop_payload["interval_minutes"] = loop_interval
+    if web_port is not None:
+        if loop_interval is None:
+            loop_payload["interval_minutes"] = 0.5
+        web_cfg: dict[str, object] = {"port": web_port}
+        if web_host is not None:
+            web_cfg["host"] = web_host
+        loop_payload["web"] = web_cfg
+    if loop_payload:
+        payload["loop"] = loop_payload
     if log_path is not None:
         payload["log"] = {"path": str(log_path)}
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -314,6 +326,127 @@ def test_cli_loop_conflicts_with_inspect(tmp_path):
 
     assert exit_code == 1
     # message is emitted via CLIError; verified in test_cli_invalid_post_command
+
+def test_cli_loop_starts_web_service(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+    log_path = tmp_path / "logs" / "app.log"
+
+    _write_config(
+        config_path,
+        output_path=output_path,
+        loop_interval=1.0,
+        log_path=log_path,
+        web_port=8765,
+    )
+
+    monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
+    monkeypatch.setattr(
+        cli,
+        "parse_subscription",
+        lambda payload: [
+            SubscriptionNode(
+                protocol="trojan",
+                uri="trojan://node",
+                password="id",
+                host="host",
+                port=443,
+                sni=None,
+                remark="示例节点名称",
+            )
+        ],
+    )
+    monkeypatch.setattr(cli, "select_node_by_name", lambda nodes, name: nodes[0])
+    monkeypatch.setattr(cli, "_run_loop", lambda **kwargs: None)
+
+    calls: dict[str, tuple[str, int, Path | None]] = {}
+
+    class DummyServer:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    dummy = DummyServer()
+
+    def fake_start_log_service(*, host: str, port: int, log_path: Path | None):
+        calls["args"] = (host, port, log_path)
+        return dummy
+
+    monkeypatch.setattr(cli, "start_log_service", fake_start_log_service)
+
+    root_logger = logging.getLogger()
+    original_level = root_logger.level
+
+    try:
+        exit_code = cli.main(["--config", str(config_path)])
+    finally:
+        for handler in list(root_logger.handlers):
+            if isinstance(handler, logging.handlers.RotatingFileHandler) and handler.baseFilename == str(log_path):
+                handler.flush()
+                root_logger.removeHandler(handler)
+                handler.close()
+        root_logger.setLevel(original_level)
+
+    assert exit_code == 0
+    assert calls["args"] == ("127.0.0.1", 8765, log_path)
+    assert dummy.stopped is True
+
+
+def test_cli_loop_web_without_log_path(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+
+    _write_config(
+        config_path,
+        output_path=output_path,
+        loop_interval=1.0,
+        web_port=9000,
+    )
+
+    monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
+    monkeypatch.setattr(
+        cli,
+        "parse_subscription",
+        lambda payload: [
+            SubscriptionNode(
+                protocol="trojan",
+                uri="trojan://node",
+                password="id",
+                host="host",
+                port=443,
+                sni=None,
+                remark="示例节点名称",
+            )
+        ],
+    )
+    monkeypatch.setattr(cli, "select_node_by_name", lambda nodes, name: nodes[0])
+    monkeypatch.setattr(cli, "_run_loop", lambda **kwargs: None)
+
+    calls: dict[str, tuple[str, int, Path | None]] = {}
+
+    class DummyServer:
+        def stop(self) -> None:  # pragma: no cover - no behaviour needed
+            pass
+
+    dummy = DummyServer()
+
+    def fake_start_log_service(*, host: str, port: int, log_path: Path | None):
+        calls["args"] = (host, port, log_path)
+        return dummy
+
+    monkeypatch.setattr(cli, "start_log_service", fake_start_log_service)
+
+    caplog.clear()
+    caplog.set_level(logging.WARNING, logger="ray_keeper.cli")
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 0
+    assert calls["args"] == ("127.0.0.1", 9000, None)
+    messages = _get_cli_messages(caplog)
+    assert any("log.path 未配置" in msg for msg in messages)
 
 
 def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):

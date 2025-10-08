@@ -7,6 +7,9 @@ import pytest
 
 from ray_keeper import SubscriptionNode
 from ray_keeper import cli
+from ray_keeper.config import AppConfig, LoopConfig
+
+from .factories import build_app_config
 
 
 def _write_config(
@@ -209,9 +212,11 @@ def test_cli_loop_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, caps
     exit_code = cli.main(["--config", str(config_path)])
 
     assert exit_code == 0
-    assert captured["selection_name"] == "示例节点名称"
-    assert captured["output_path"] == output_path.resolve()
-    assert captured["loop_settings"].interval_minutes == 0.5
+    app_config: AppConfig = captured["app_config"]  # type: ignore[assignment]
+    assert app_config.selection.name == "示例节点名称"
+    assert app_config.output.path == output_path.resolve()
+    assert app_config.loop is not None
+    assert app_config.loop.interval_minutes == 0.5
 
 
 def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_path, capsys):
@@ -225,6 +230,11 @@ def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_
         called["count"] += 1
 
     monkeypatch.setattr(cli, "_run_loop", fake_run_loop)
+
+    exit_code = cli.main(["--config", str(config_path)])
+
+    assert exit_code == 0
+    assert called["count"] == 1
 
 def test_cli_loop_conflicts_with_inspect(tmp_path, capsys):
     config_path = tmp_path / "config.json"
@@ -273,14 +283,14 @@ def test_run_loop_updates_only_on_change(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr(cli, "_run_post_command", fake_post)
     monkeypatch.setattr(cli.time, "sleep", lambda _: None)
 
-    cli._run_loop(  # type: ignore[attr-defined]
-        url="https://example.com/sub",
-        headers=None,
-        timeout=15.0,
-        selection_name="节点",
+    app_config = build_app_config(
         output_path=output_path,
+        loop=LoopConfig(interval_minutes=0.01),
         post_command="echo hi",
-        loop_settings=cli.LoopSettings(interval_minutes=0.01),
+    )
+
+    cli._run_loop(  # type: ignore[attr-defined]
+        app_config=app_config,
         max_iterations=2,
     )
 

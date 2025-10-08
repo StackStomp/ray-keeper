@@ -5,6 +5,7 @@ from typing import Mapping
 
 from ray_keeper.config import (
     AppConfig,
+    LogConfig,
     LoopConfig,
     OutputConfig,
     SelectionConfig,
@@ -20,6 +21,7 @@ def build_app_config(
     selection_name: str = "节点",
     output_path: Path | None = None,
     loop: LoopConfig | None = None,
+    log: LogConfig | None = None,
     post_command: str | None = None,
 ) -> AppConfig:
     if output_path is None:
@@ -34,5 +36,6 @@ def build_app_config(
         selection=SelectionConfig(name=selection_name),
         output=OutputConfig(path=output_path),
         loop=loop,
+        log=log,
         post_command=post_command,
     )

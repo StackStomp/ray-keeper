@@ -2,8 +2,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import logging
 from pathlib import Path
 from typing import Any, Mapping
+
+LOG_DEFAULT_LEVEL = logging.INFO
+LOG_DEFAULT_MAX_SIZE = 10 * 1024 * 1024
+LOG_DEFAULT_BACKUP_COUNT = 5
 
 from .subscription.fetcher import DEFAULT_TIMEOUT
 
@@ -35,11 +41,20 @@ class LoopConfig:
 
 
 @dataclass(frozen=True)
+class LogConfig:
+    path: Path
+    level: int
+    max_size: int
+    backup_count: int
+
+
+@dataclass(frozen=True)
 class AppConfig:
     subscription: SubscriptionConfig
     selection: SelectionConfig
     output: OutputConfig
     loop: LoopConfig | None
+    log: LogConfig | None
     post_command: str | None
 
 
@@ -49,12 +64,14 @@ def load_config(path: Path) -> AppConfig:
     selection = _parse_selection(data)
     output = _parse_output(data, base_path=path)
     loop = _parse_loop(data)
+    log = _parse_log(data, base_path=path)
     post_command = _parse_post_command(data)
     return AppConfig(
         subscription=subscription,
         selection=selection,
         output=output,
         loop=loop,
+        log=log,
         post_command=post_command,
     )
 
@@ -179,6 +196,110 @@ def _parse_loop(config: Mapping[str, Any]) -> LoopConfig | None:
         raise ConfigurationError("loop.interval_minutes 必须大于 0。")
 
     return LoopConfig(interval_minutes=interval)
+
+
+def _parse_log(config: Mapping[str, Any], *, base_path: Path) -> LogConfig | None:
+    log_cfg = config.get("log")
+    if log_cfg is None:
+        return None
+    if not isinstance(log_cfg, Mapping):
+        raise ConfigurationError("log 字段必须是对象。")
+
+    raw_path = log_cfg.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ConfigurationError("log.path 必须是非空字符串。")
+
+    path = Path(raw_path.strip())
+    if not path.is_absolute():
+        path = (base_path.parent / path).resolve()
+
+    level = _parse_log_level(log_cfg.get("level"))
+    max_size = _parse_log_size(log_cfg.get("max_size"))
+    backup_count = _parse_backup_count(log_cfg.get("backup_count"))
+
+    return LogConfig(
+        path=path,
+        level=level,
+        max_size=max_size,
+        backup_count=backup_count,
+    )
+
+
+def _parse_log_level(raw: Any) -> int:
+    if raw is None:
+        return LOG_DEFAULT_LEVEL
+
+    if isinstance(raw, (int, float)):
+        level = int(raw)
+        if level <= 0:
+            raise ConfigurationError("log.level 必须是合法的日志级别字符串或正整数。")
+        return level
+
+    if not isinstance(raw, str) or not raw.strip():
+        raise ConfigurationError("log.level 必须是字符串或整数。")
+
+    name = raw.strip().upper()
+    level = getattr(logging, name, None)
+    if not isinstance(level, int):
+        raise ConfigurationError("log.level 仅支持 DEBUG/INFO/WARNING/ERROR/CRITICAL 或对应数值。")
+    return level
+
+
+def _parse_log_size(raw: Any) -> int:
+    if raw is None:
+        return LOG_DEFAULT_MAX_SIZE
+
+    multiplier_map = {
+        "MB": Decimal(1024 * 1024),
+        "KB": Decimal(1024),
+        "B": Decimal(1),
+    }
+
+    if isinstance(raw, (int, float)):
+        size = int(raw)
+    elif isinstance(raw, str):
+        text = raw.strip().upper()
+        if not text:
+            raise ConfigurationError("log.max_size 必须是正数，支持 10MB/10KB/10B 或纯数字。")
+
+        unit = "B"
+        number_part = text
+        for candidate in ("MB", "KB", "B"):
+            if text.endswith(candidate):
+                unit = candidate
+                number_part = text[:-len(candidate)] if len(text) > len(candidate) else ""
+                break
+
+        if not number_part.strip():
+            number_part = "0"
+
+        try:
+            decimal_value = Decimal(number_part.strip())
+        except InvalidOperation as exc:
+            raise ConfigurationError("log.max_size 格式错误，仅支持 10MB/10KB/10B 或纯数字。") from exc
+
+        size_decimal = (decimal_value * multiplier_map[unit]).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        size = int(size_decimal)
+    else:
+        raise ConfigurationError("log.max_size 格式错误，仅支持 10MB/10KB/10B 或纯数字。")
+
+    if size <= 0:
+        raise ConfigurationError("log.max_size 必须大于 0。")
+    return size
+
+
+def _parse_backup_count(raw: Any) -> int:
+    if raw is None:
+        return LOG_DEFAULT_BACKUP_COUNT
+
+    try:
+        count = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("log.backup_count 必须是整数。") from exc
+
+    if count < 1:
+        raise ConfigurationError("log.backup_count 必须大于等于 1。")
+    return count
 
 
 def _parse_post_command(config: Mapping[str, Any]) -> str | None:

@@ -12,5 +12,11 @@
   "loop": {
     "interval_minutes": 5
   },
+  "log": {
+    "path": "./logs/ray-keeper.log",
+    "level": "INFO",
+    "max_size": "10MB",
+    "backup_count": 5
+  },
   "post_command": "systemctl restart v2ray"
 }

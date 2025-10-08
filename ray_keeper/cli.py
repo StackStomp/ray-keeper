@@ -3,13 +3,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import subprocess
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Mapping, Sequence
-import time
 
-from .config import AppConfig, ConfigurationError, LoopConfig, load_config
+from .config import AppConfig, ConfigurationError, LoopConfig, LogConfig, load_config
 from .errors import RenderError, SelectionError, SubscriptionError
 from .models import SubscriptionNode
 from .output.renderer import build_v2ray_config, render_v2ray_config
@@ -90,6 +91,50 @@ def _write_text(path: Path, content: str) -> None:
         path.write_text(content, encoding="utf-8")
     except OSError as exc:
         raise CLIError(f"Failed to write configuration file: {path}") from exc
+
+
+def _configure_file_logging(log_config: LogConfig | None) -> None:
+    if log_config is None:
+        return
+
+    root_logger = logging.getLogger()
+
+    try:
+        log_config.path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise CLIError(f"Failed to create log directory: {log_config.path.parent}") from exc
+
+    for handler in list(root_logger.handlers):
+        if isinstance(handler, RotatingFileHandler) and getattr(handler, "baseFilename", None) == str(log_config.path):
+            root_logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:  # pragma: no cover - best effort cleanup
+                pass
+
+    try:
+        file_handler = RotatingFileHandler(
+            log_config.path,
+            maxBytes=log_config.max_size,
+            backupCount=log_config.backup_count,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        raise CLIError(f"Failed to initialise log file: {log_config.path}") from exc
+
+    file_handler.setLevel(log_config.level)
+    file_handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    root_logger.addHandler(file_handler)
+
+    if root_logger.level > log_config.level:
+        root_logger.setLevel(log_config.level)
+
+    logger.info("File logging enabled: %s", log_config.path)
 
 
 def _run_once(
@@ -221,6 +266,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     try:
+        _configure_file_logging(app_config.log)
+
         if args.inspect:
             _run_once(app_config=app_config, inspect=True)
         elif app_config.loop is not None:

@@ -65,6 +65,13 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
 - `interval_minutes` *(number, 必填)*：轮询间隔，单位为分钟，必须大于 0。程序会在每轮迭代后休眠指定时间。
 - 守护模式下每次采集都会与当前输出比较，仅在配置有变化时才写入文件并触发 `post_command`。
 
+### `log`
+- *(object, 可选)*：配置日志落盘与轮转策略；若缺失，将仅输出到控制台。
+- `path` *(string, 必填)*：日志文件路径；相对路径相对于配置文件目录解析。
+- `level` *(string, 可选，默认 `INFO`)*：日志级别，支持 `DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL` 或对应数字。
+- `max_size` *(string 或 number, 可选，默认 `10MB`)*：单个文件的最大体积。支持 `10MB`、`512KB`、`42B`、`1024` 等写法，单位均按 1024 进制换算。
+- `backup_count` *(number, 可选，默认 `5`)*：最多保留的历史日志文件数；达到上限后最旧文件会被覆盖。
+
 ### `post_command`
 - *(string, 可选)*：当生成的配置文件写入成功后执行的命令，常用于重启 V2Ray / Nginx 等进程。例如：`"systemctl restart v2ray"`。
 - 命令以 shell 方式执行，返回非零退出码时 CLI 会终止并返回错误码。
@@ -84,6 +91,12 @@ pip install dist/ray_keeper-0.1.0-py3-none-any.whl
   },
   "loop": {
     "interval_minutes": 5
+  },
+  "log": {
+    "path": "./logs/ray-keeper.log",
+    "level": "INFO",
+    "max_size": "10MB",
+    "backup_count": 5
   },
   "post_command": "systemctl restart v2ray"
 }

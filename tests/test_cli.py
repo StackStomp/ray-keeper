@@ -20,6 +20,7 @@ def _write_config(
     output_path: Path,
     post_command: str | None = None,
     loop_interval: float | None = None,
+    log_path: Path | None = None,
 ) -> None:
     payload = {
         "subscription": {
@@ -34,6 +35,8 @@ def _write_config(
         payload["post_command"] = post_command
     if loop_interval is not None:
         payload["loop"] = {"interval_minutes": loop_interval}
+    if log_path is not None:
+        payload["log"] = {"path": str(log_path)}
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
@@ -255,6 +258,52 @@ def test_cli_loop_flag_also_invokes_runner(monkeypatch: pytest.MonkeyPatch, tmp_
 
     assert exit_code == 0
     assert called["count"] == 1
+
+def test_cli_enables_file_logging(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog):
+    config_path = tmp_path / "config.json"
+    output_path = tmp_path / "generated.json"
+    log_path = tmp_path / "logs" / "app.log"
+
+    _write_config(config_path, output_path=output_path, log_path=log_path)
+
+    monkeypatch.setattr(cli, "fetch_subscription", lambda url, headers, timeout: "raw")
+    monkeypatch.setattr(
+        cli,
+        "parse_subscription",
+        lambda payload: [
+            SubscriptionNode(
+                protocol="trojan",
+                uri="trojan://node",
+                password="id",
+                host="host",
+                port=443,
+                sni=None,
+                remark="示例节点名称",
+            )
+        ],
+    )
+
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger="ray_keeper.cli")
+
+    root_logger = logging.getLogger()
+    original_level = root_logger.level
+
+    try:
+        exit_code = cli.main(["--config", str(config_path)])
+    finally:
+        for handler in list(root_logger.handlers):
+            if isinstance(handler, logging.handlers.RotatingFileHandler) and handler.baseFilename == str(log_path):
+                handler.flush()
+                root_logger.removeHandler(handler)
+                handler.close()
+        root_logger.setLevel(original_level)
+
+    assert exit_code == 0
+    assert log_path.exists()
+
+    contents = log_path.read_text(encoding="utf-8")
+    assert "File logging enabled" in contents
 
 def test_cli_loop_conflicts_with_inspect(tmp_path):
     config_path = tmp_path / "config.json"
